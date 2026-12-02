@@ -14,14 +14,71 @@ import Foundation
 public class CueICloudModule: Module {
   static let containerId = "iCloud.bio.nodes.cue"
 
+  /// Live NSMetadataQuery while JS is watching. Field report 2026-12-02:
+  /// without one, iOS doesn't pull a newer cue-tasks.json written on the Mac
+  /// promptly — "Refresh" re-read the same stale local copy. A running
+  /// metadata query is what makes the iCloud daemon fetch remote changes.
+  private var query: NSMetadataQuery?
+  private var observers: [NSObjectProtocol] = []
+
   public func definition() -> ModuleDefinition {
     Name("CueICloud")
+
+    Events("onChange")
 
     // Runs off the main thread (AsyncFunction default queue), which matters:
     // url(forUbiquityContainerIdentifier:) can block and must not run on main.
     AsyncFunction("readDocument") { (name: String) -> [String: Any] in
       return CueICloudModule.read(name: name)
     }
+
+    // NSMetadataQuery needs a run loop: start/stop on main. Both hop there
+    // in order, so a stop issued after a start always lands after it.
+    Function("startWatching") { (name: String) in
+      DispatchQueue.main.async { self.startWatching(name: name) }
+    }
+
+    Function("stopWatching") {
+      DispatchQueue.main.async { self.stopWatching() }
+    }
+
+    OnDestroy {
+      DispatchQueue.main.async { self.stopWatching() }
+    }
+  }
+
+  private func startWatching(name: String) {
+    stopWatching()
+    let q = NSMetadataQuery()
+    q.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+    q.predicate = NSPredicate(format: "%K == %@", NSMetadataItemFSNameKey, name)
+
+    let center = NotificationCenter.default
+    let handler: (Notification) -> Void = { [weak self] _ in
+      guard let self = self, let q = self.query else { return }
+      q.disableUpdates()
+      // Pull every match's latest version, then tell JS to re-read.
+      for case let item as NSMetadataItem in q.results {
+        if let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL {
+          try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        }
+      }
+      q.enableUpdates()
+      self.sendEvent("onChange", [:])
+    }
+    observers = [
+      center.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: q, queue: .main, using: handler),
+      center.addObserver(forName: .NSMetadataQueryDidUpdate, object: q, queue: .main, using: handler),
+    ]
+    query = q
+    q.start()
+  }
+
+  private func stopWatching() {
+    query?.stop()
+    query = nil
+    for o in observers { NotificationCenter.default.removeObserver(o) }
+    observers = []
   }
 
   static func read(name: String) -> [String: Any] {

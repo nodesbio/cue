@@ -8,6 +8,8 @@ import {
   dueLabel,
   formatNextTask,
   formatProblem,
+  formatTask,
+  indexOfTask,
   isStale,
   parseTasksDoc,
   LINE_CHARS,
@@ -122,6 +124,28 @@ describe('formatNextTask', () => {
     const long = 'x'.repeat(80);
     const lines = formatNextTask(doc([task({ title: long, nextStep: long, kind: 'meeting', overdue: true })], '2020-01-01T00:00:00Z'), NOW, 9);
     for (const l of lines) expect(l.length).toBeLessThanOrEqual(LINE_CHARS);
+  });
+});
+
+describe('formatTask (browsing)', () => {
+  const d = doc([task(), task({ id: 'b', title: 'Second', kind: 'email', due: at(3) }), task({ id: 'c' })]);
+
+  it('marks non-head tasks with their position instead of NEXT', () => {
+    expect(formatTask(d, 1, NOW)).toEqual(['→ EMAIL', 'Second', 'Send pricing deck', 'Due tomorrow · 2/3']);
+  });
+
+  it('head task keeps the SPEC "N more" footer', () => {
+    expect(formatTask(d, 0, NOW)[3]).toBe('Due today · 2 more');
+  });
+
+  it('clamps an out-of-range index to the head', () => {
+    expect(formatTask(d, 9, NOW)).toEqual(formatTask(d, 0, NOW));
+  });
+
+  it('selection follows the task id across a resync', () => {
+    expect(indexOfTask(d, 'c')).toBe(2);
+    expect(indexOfTask(d, 'gone')).toBe(0);
+    expect(indexOfTask(d, null)).toBe(0);
   });
 });
 

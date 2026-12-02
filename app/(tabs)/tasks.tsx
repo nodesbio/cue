@@ -1,9 +1,13 @@
 /**
- * app/(tabs)/tasks.tsx — "Next Task" (SPEC §5 Dashboard, first widget).
+ * app/(tabs)/tasks.tsx — Tasks (SPEC §5 Dashboard, Next Task widget).
  *
  * Source: cue-tasks.json written by mp-cli on the Mac (HubSpot → OmniFocus →
  * export) into Cue's iCloud container, read by modules/cue-icloud. The phone
- * shows the same 5-line frame the lens gets, plus the rest of the queue.
+ * shows the same 5-line frame the lens gets, plus the whole queue.
+ *
+ * Any task can go to the lens: tap it in the list, or step with Prev/Next.
+ * Selection is held by task id, so a resync that reorders the list keeps the
+ * same task on the lens; a task completed upstream falls back to the new head.
  *
  * Lens: same arbiter dance as the Deck tab — "to lens" claims, leaving the tab
  * yields. A passive always-on dashboard that survives tab switches is the SPEC's
@@ -16,10 +20,12 @@ import { useFocusEffect } from 'expo-router';
 import { useG1 } from '@/lib/g1/G1Context';
 import { useLensOwner } from '@/lib/g1/useLensOwner';
 import { useNextTask } from '@/lib/dashboard/useNextTask';
-import { composeFrame, dueLabel } from '@/lib/dashboard/tasks';
+import { composeFrame, dueLabel, formatTask, indexOfTask } from '@/lib/dashboard/tasks';
 
 const OWNER = 'dashboard.tasks';
-const C = { bg: '#0a0a0a', text: '#ffffff', dim: '#777777', accent: '#39d353', hot: '#ff6b3d', border: '#1f1f1f' };
+const C = { bg: '#0a0a0a', text: '#ffffff', dim: '#777777', accent: '#39d353', hot: '#ff6b3d', border: '#1f1f1f', sel: '#0f2a16' };
+
+const hhmmss = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 
 export default function TasksScreen() {
   const { core, isConnected } = useG1();
@@ -29,19 +35,29 @@ export default function TasksScreen() {
     return () => setFocused(false);
   }, []));
 
-  const { card, now, refresh } = useNextTask(focused, (m) => core.note(m));
-  const frame = card ? composeFrame(card.lines, now) : '';
-  const lens = useLensOwner(core, isConnected, OWNER, frame, { enabled: focused });
+  const { card, checkedAt, refreshing, refresh } = useNextTask(focused, (m) => core.note(m));
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const doc = card?.ok ? card.doc : null;
-  const rest = doc ? doc.tasks.slice(1) : [];
+  const index = doc ? indexOfTask(doc, selectedId) : 0;
+  const lines = card?.ok ? formatTask(card.doc, index, checkedAt, card.rejected) : card?.lines;
+  const frame = lines ? composeFrame(lines, checkedAt) : '';
+  const lens = useLensOwner(core, isConnected, OWNER, frame, { enabled: focused });
+
+  const n = doc?.tasks.length ?? 0;
+  const step = (d: number) => {
+    if (!doc || n === 0) return;
+    setSelectedId(doc.tasks[(index + d + n) % n].id);
+  };
 
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.body}>
         <View style={s.topRow}>
-          <Text style={s.title}>Next Task</Text>
-          <Pressable onPress={refresh} hitSlop={8}><Text style={s.link}>Refresh</Text></Pressable>
+          <Text style={s.title}>Tasks</Text>
+          <Pressable onPress={refresh} disabled={refreshing} hitSlop={8}>
+            <Text style={[s.link, refreshing && s.dim]}>{refreshing ? 'Checking…' : 'Refresh'}</Text>
+          </Pressable>
         </View>
 
         <View style={s.preview}>
@@ -54,33 +70,40 @@ export default function TasksScreen() {
           )}
         </View>
 
-        <Pressable
-          onPress={lens.toggle}
-          disabled={!isConnected || !card}
-          accessibilityRole="button"
-          accessibilityLabel={lens.on ? 'Stop showing on glasses' : 'Show on glasses'}
-          style={[s.lensBtn, lens.on && s.lensBtnOn, !isConnected && s.lensBtnOff]}
-        >
-          <Text style={[s.lensText, lens.on && s.lensTextOn]}>
-            {lens.on ? '● on lens' : isConnected ? 'to lens' : 'no glasses'}
-          </Text>
-        </Pressable>
-
-        {doc && (
-          <Text style={s.meta}>
-            Synced {new Date(doc.generatedAt).toLocaleString()}
-            {card?.ok && !card.current ? ' · newer version downloading' : ''}
-          </Text>
-        )}
-
-        {rest.length > 0 && <Text style={s.section}>Up next</Text>}
-        {rest.map((t) => (
-          <View key={t.id} style={s.row}>
-            <Text style={s.rowTitle}>{t.title}</Text>
-            <Text style={[s.rowSub, t.overdue && s.hot]}>
-              {[t.kind, dueLabel(t, now), t.contact].filter(Boolean).join(' · ')}
+        <View style={s.controls}>
+          <Pressable onPress={() => step(-1)} disabled={n < 2} style={[s.navBtn, n < 2 && s.lensBtnOff]}>
+            <Text style={[s.navText, n < 2 && s.dim]}>← Prev</Text>
+          </Pressable>
+          <Pressable
+            onPress={lens.toggle}
+            disabled={!isConnected || !card}
+            accessibilityRole="button"
+            accessibilityLabel={lens.on ? 'Stop showing on glasses' : 'Show on glasses'}
+            style={[s.lensBtn, lens.on && s.lensBtnOn, !isConnected && s.lensBtnOff]}
+          >
+            <Text style={[s.lensText, lens.on && s.lensTextOn]}>
+              {lens.on ? '● on lens' : isConnected ? 'to lens' : 'no glasses'}
             </Text>
-          </View>
+          </Pressable>
+          <Pressable onPress={() => step(1)} disabled={n < 2} style={[s.navBtn, n < 2 && s.lensBtnOff]}>
+            <Text style={[s.navText, n < 2 && s.dim]}>Next →</Text>
+          </Pressable>
+        </View>
+
+        <Text style={s.meta}>
+          Checked {hhmmss(checkedAt)}
+          {doc ? ` · Mac synced ${new Date(doc.generatedAt).toLocaleString()}` : ''}
+          {card?.ok && !card.current ? ' · newer version downloading' : ''}
+        </Text>
+
+        {doc && doc.tasks.length > 0 && <Text style={s.section}>Queue · tap to show</Text>}
+        {doc?.tasks.map((t, i) => (
+          <Pressable key={t.id} onPress={() => setSelectedId(t.id)} style={[s.row, i === index && s.rowSel]}>
+            <Text style={s.rowTitle}>{i === index ? '▸ ' : ''}{t.title}</Text>
+            <Text style={[s.rowSub, t.overdue && s.hot]}>
+              {[t.kind, dueLabel(t, checkedAt), t.contact].filter(Boolean).join(' · ')}
+            </Text>
+          </Pressable>
         ))}
       </ScrollView>
     </SafeAreaView>
@@ -97,14 +120,18 @@ const s = StyleSheet.create({
   mono: { color: C.accent, fontFamily: 'Menlo', fontSize: 13, lineHeight: 20 },
   dim: { color: C.dim },
   hot: { color: C.hot },
-  lensBtn: { borderColor: C.accent, borderWidth: 1, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+  controls: { flexDirection: 'row', alignItems: 'stretch' },
+  navBtn: { borderColor: C.border, borderWidth: 1, borderRadius: 10, paddingVertical: 12, paddingHorizontal: 14, justifyContent: 'center' },
+  navText: { color: C.text, fontSize: 14, fontWeight: '600' },
+  lensBtn: { flex: 1, marginHorizontal: 8, borderColor: C.accent, borderWidth: 1, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   lensBtnOn: { backgroundColor: C.accent },
   lensBtnOff: { borderColor: C.border },
   lensText: { color: C.accent, fontSize: 14, fontWeight: '700' },
   lensTextOn: { color: '#06220f' },
   meta: { color: C.dim, fontSize: 12, marginTop: 10 },
   section: { color: C.dim, fontSize: 12, fontWeight: '700', marginTop: 24, marginBottom: 8, letterSpacing: 1 },
-  row: { borderBottomColor: C.border, borderBottomWidth: 1, paddingVertical: 10 },
+  row: { borderBottomColor: C.border, borderBottomWidth: 1, paddingVertical: 10, paddingHorizontal: 6 },
+  rowSel: { backgroundColor: C.sel },
   rowTitle: { color: C.text, fontSize: 15 },
   rowSub: { color: C.dim, fontSize: 12, marginTop: 2 },
 });

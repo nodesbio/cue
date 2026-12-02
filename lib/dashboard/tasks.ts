@@ -140,23 +140,34 @@ export function dueLabel(task: CueTask, now: Date): string {
  *   Overdue 2d · 5 more
  */
 export function formatNextTask(doc: TasksDoc, now: Date, rejected = 0): string[] {
+  return formatTask(doc, 0, now, rejected);
+}
+
+/**
+ * Card for tasks[index]. The head task reads "→ NEXT CALL … · 4 more" (SPEC
+ * §5.4); any other task reads "→ CALL … · 3/5" so the wearer knows they are
+ * browsing, not looking at what's next. Out-of-range index clamps to 0.
+ */
+export function formatTask(doc: TasksDoc, index: number, now: Date, rejected = 0): string[] {
   const stale = isStale(doc, now);
   const issues = [stale ? 'OLD SYNC' : null, rejected > 0 ? `${rejected} BAD` : null]
     .filter(Boolean)
     .join(' · ');
 
-  const t = doc.tasks[0];
-  if (!t) {
+  const n = doc.tasks.length;
+  if (n === 0) {
     return ['✓ NO TASKS', 'Nothing waiting', '', issues].map((l) => clip(l));
   }
+  const i = index >= 0 && index < n ? index : 0;
+  const t = doc.tasks[i];
 
   const head =
-    `→ NEXT ${t.kind.toUpperCase()}` +
+    `→ ${i === 0 ? 'NEXT ' : ''}${t.kind.toUpperCase()}` +
     (t.overdue ? ' · OVERDUE' : t.flagged ? ' · FLAGGED' : '') +
     (issues ? ` · ${issues}` : '');
   const who = [t.contact, t.company].filter(Boolean).join(' · ');
-  const more = doc.tasks.length - 1;
-  const foot = dueLabel(t, now) + (more > 0 ? ` · ${more} more` : '');
+  const pos = i === 0 ? (n > 1 ? ` · ${n - 1} more` : '') : ` · ${i + 1}/${n}`;
+  const foot = dueLabel(t, now) + pos;
 
   return [head, t.title, t.nextStep ?? who, foot].map((l) => clip(l));
 }
@@ -175,7 +186,7 @@ const READ_PROBLEMS: Record<Exclude<ICloudReadResult['status'], 'ok' | 'error'>,
 };
 
 export type NextTaskCard =
-  | { ok: true; lines: string[]; doc: TasksDoc; current: boolean; rejected: number }
+  | { ok: true; lines: string[]; doc: TasksDoc; current: boolean; rejected: number; modifiedAt?: number }
   | { ok: false; lines: string[]; reason: string };
 
 /** One iCloud read → the card to show. Pure; the hook does the I/O. */
@@ -188,6 +199,7 @@ export function cardFromRead(read: ICloudReadResult, now: Date): NextTaskCard {
       doc: parsed.doc,
       rejected: parsed.rejected,
       current: read.current,
+      modifiedAt: read.modifiedAt,
       lines: formatNextTask(parsed.doc, now, parsed.rejected),
     };
   }
@@ -201,6 +213,17 @@ export function statusLine(now: Date): string {
   const m = String(now.getMinutes()).padStart(2, '0');
   const time = `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
   return `${time}  ${WEEKDAYS[now.getDay()]} ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+}
+
+/**
+ * Index of the task with `id`, else 0. Selection follows the task across
+ * re-syncs: a reorder must not silently swap what's on the lens, and a task
+ * completed upstream (dropped from the file) falls back to the new head.
+ */
+export function indexOfTask(doc: TasksDoc, id: string | null): number {
+  if (id === null) return 0;
+  const i = doc.tasks.findIndex((t) => t.id === id);
+  return i < 0 ? 0 : i;
 }
 
 /** Full 5-line lens frame: status bar + the four card lines. */
