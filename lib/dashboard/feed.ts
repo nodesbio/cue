@@ -64,6 +64,29 @@ export async function fetchFeed(
   }
 }
 
+type PostLike = (url: string, init: { method: 'POST'; headers: Record<string, string>; body: string }) => Promise<{
+  status: number;
+}>;
+
+/** POST /done for one task. True only on 200; callers retry otherwise (429, offline…). */
+export async function postDone(
+  token: string,
+  id: string,
+  title: string,
+  fetchFn: PostLike = fetch as unknown as PostLike,
+): Promise<boolean> {
+  try {
+    const res = await fetchFn(`${FEED_URL}done`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, title }),
+    });
+    return res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadToken(): Promise<string | null> {
   return SecureStore.getItemAsync(TOKEN_KEY);
 }

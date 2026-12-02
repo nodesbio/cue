@@ -14,6 +14,7 @@ ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 NAME=cue-task-feed
 BUCKET="cue-task-feed-${ACCOUNT}"
 KEY=cue-tasks.json
+DONE_KEY=cue-completions.json
 TOKEN_PARAM=/cue/task-feed/token
 ROLE="${NAME}-lambda"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -56,9 +57,10 @@ if ! aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
 fi
 aws iam put-role-policy --role-name "$ROLE" --policy-name read-feed --policy-document "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[
- {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::$BUCKET/$KEY"},
+ {"Effect":"Allow","Action":"s3:GetObject","Resource":["arn:aws:s3:::$BUCKET/$KEY","arn:aws:s3:::$BUCKET/$DONE_KEY"]},
+ {"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::$BUCKET/$DONE_KEY"},
  {"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::$BUCKET",
-  "Condition":{"StringEquals":{"s3:prefix":"$KEY"}}},
+  "Condition":{"StringEquals":{"s3:prefix":["$KEY","$DONE_KEY"]}}},
  {"Effect":"Allow","Action":"ssm:GetParameter","Resource":"arn:aws:ssm:$REGION:$ACCOUNT:parameter$TOKEN_PARAM"},
  {"Effect":"Allow","Action":"kms:Decrypt","Resource":"*",
   "Condition":{"StringEquals":{"kms:ViaService":"ssm.$REGION.amazonaws.com"}}}
@@ -70,7 +72,7 @@ ROLE_ARN="$(aws iam get-role --role-name "$ROLE" --query Role.Arn --output text)
 # --- function -----------------------------------------------------------------
 ZIP="$(mktemp -d)/fn.zip"
 (cd "$HERE" && zip -q "$ZIP" handler.py)
-ENV="Variables={BUCKET=$BUCKET,KEY=$KEY,TOKEN_PARAM=$TOKEN_PARAM}"
+ENV="Variables={BUCKET=$BUCKET,KEY=$KEY,DONE_KEY=$DONE_KEY,TOKEN_PARAM=$TOKEN_PARAM}"
 if aws lambda get-function --function-name "$NAME" --region "$REGION" >/dev/null 2>&1; then
   aws lambda update-function-code --function-name "$NAME" --region "$REGION" --zip-file "fileb://$ZIP" >/dev/null
   aws lambda wait function-updated --function-name "$NAME" --region "$REGION"

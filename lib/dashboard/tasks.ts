@@ -213,6 +213,12 @@ export function statusLine(now: Date): string {
   return `${time}  ${WEEKDAYS[now.getDay()]} ${MONTHS[now.getMonth()]} ${now.getDate()}`;
 }
 
+/** The doc minus tasks checked off in Cue but not yet gone from the feed. */
+export function withoutIds(doc: TasksDoc, hide: Set<string>): TasksDoc {
+  if (hide.size === 0) return doc;
+  return { ...doc, tasks: doc.tasks.filter((t) => !hide.has(t.id)) };
+}
+
 /**
  * Index of the task with `id`, else 0. Selection follows the task across
  * re-syncs: a reorder must not silently swap what's on the lens, and a task

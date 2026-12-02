@@ -1,6 +1,6 @@
 jest.mock('expo-secure-store', () => ({}));
 
-import { FEED_URL, fetchFeed } from './feed';
+import { FEED_URL, fetchFeed, postDone } from './feed';
 
 function fakeFetch(status: number, body = '', headers: Record<string, string> = {}) {
   const calls: Array<{ url: string; headers: Record<string, string> }> = [];
@@ -43,5 +43,38 @@ describe('fetchFeed', () => {
   it('reports network failures instead of throwing', async () => {
     const boom = async () => { throw new Error('offline'); };
     expect(await fetchFeed('tok', null, boom)).toEqual({ status: 'error', error: 'Network: offline' });
+  });
+});
+
+describe('postDone', () => {
+  const post = (status: number | Error) => {
+    const calls: unknown[] = [];
+    const fn = async (url: string, init: unknown) => {
+      calls.push({ url, init });
+      if (status instanceof Error) throw status;
+      return { status };
+    };
+    return { fn, calls };
+  };
+
+  it('posts id + title with the token and succeeds only on 200', async () => {
+    const p = post(200);
+    expect(await postDone('tok', 'abc', 'Call Ada', p.fn)).toBe(true);
+    expect(p.calls[0]).toEqual({
+      url: `${FEED_URL}done`,
+      init: {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'abc', title: 'Call Ada' }),
+      },
+    });
+  });
+
+  it.each([429, 401, 500])('reports %i as not sent so the outbox retries', async (code) => {
+    expect(await postDone('tok', 'abc', '', post(code).fn)).toBe(false);
+  });
+
+  it('reports offline as not sent', async () => {
+    expect(await postDone('tok', 'abc', '', post(new Error('offline')).fn)).toBe(false);
   });
 });

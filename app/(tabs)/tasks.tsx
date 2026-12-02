@@ -38,7 +38,7 @@ export default function TasksScreen() {
     return () => setFocused(false);
   }, []));
 
-  const { card, checkedAt, refreshing, refresh } = useNextTask(focused, (m) => core.note(m));
+  const { card, checkedAt, refreshing, refresh, outbox, markDone, undoDone } = useNextTask(focused, (m) => core.note(m));
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const doc = card?.ok ? card.doc : null;
@@ -64,6 +64,18 @@ export default function TasksScreen() {
     setSelectedId(doc.tasks[(index + d + n) % n].id);
   };
 
+  // Check off the selected task: hidden at once, sent after the undo window,
+  // completed in OmniFocus by mp's next sync. Selection moves to the next task
+  // so the lens doesn't jump back to the head.
+  const doneSelected = () => {
+    if (!doc || n === 0) return;
+    const t = doc.tasks[index];
+    setSelectedId(n > 1 ? doc.tasks[(index + 1) % n].id : null);
+    markDone(t.id, t.title);
+  };
+  const undoable = outbox.filter((e) => !e.sent);
+  const awaitingMac = outbox.filter((e) => e.sent).length;
+
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.body}>
@@ -76,7 +88,7 @@ export default function TasksScreen() {
 
         <View style={s.preview}>
           {card === null ? (
-            <Text style={s.dim}>Reading iCloud…</Text>
+            <Text style={s.dim}>Loading tasks…</Text>
           ) : (
             frame.split('\n').map((l, i) => (
               <Text key={i} style={[s.mono, i === 0 && s.dim, !card.ok && i === 3 && s.hot]}>{l || ' '}</Text>
@@ -104,9 +116,21 @@ export default function TasksScreen() {
           </Pressable>
         </View>
 
+        <Pressable onPress={doneSelected} disabled={n === 0} style={[s.doneBtn, n === 0 && s.lensBtnOff]}>
+          <Text style={[s.navText, n === 0 && s.dim]}>✓ Done — completes in OmniFocus</Text>
+        </Pressable>
+
+        {undoable.map((e) => (
+          <View key={e.id} style={s.undoRow}>
+            <Text style={s.rowSub} numberOfLines={1}>Done: {e.title}</Text>
+            <Pressable onPress={() => undoDone(e.id)} hitSlop={8}><Text style={s.link}>Undo</Text></Pressable>
+          </View>
+        ))}
+
         <Text style={s.meta}>
           Checked {hhmmss(checkedAt)}
           {doc ? ` · Mac synced ${new Date(doc.generatedAt).toLocaleString()}` : ''}
+          {awaitingMac ? ` · ${awaitingMac} done, waiting for Mac` : ''}
         </Text>
 
         {needsToken || editingToken ? (
@@ -184,4 +208,6 @@ const s = StyleSheet.create({
   tokenInput: { color: C.text, borderColor: C.border, borderWidth: 1, borderRadius: 8, padding: 10, marginVertical: 8, fontFamily: 'Menlo' },
   tokenRow: { flexDirection: 'row' },
   gap: { marginLeft: 8 },
+  doneBtn: { marginTop: 8, borderColor: C.border, borderWidth: 1, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+  undoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 12 },
 });
