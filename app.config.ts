@@ -29,9 +29,6 @@ function resolveGitSha(): string {
 
 process.env.EXPO_PUBLIC_GIT_SHA = resolveGitSha();
 
-// Must match CueICloudModule.containerId in modules/cue-icloud.
-const ICLOUD_CONTAINER = 'iCloud.bio.nodes.cue';
-
 const config: ExpoConfig = {
   name: 'Cue',
   slug: 'cue-glasses',
@@ -63,25 +60,6 @@ const config: ExpoConfig = {
       //   timer freezes). Required for lock-screen operation. See SmartRemoteManager.ts.
       // bluetooth-central/peripheral: BLE writes to the G1 glasses survive lock.
       UIBackgroundModes: ['bluetooth-central', 'bluetooth-peripheral', 'audio'],
-      // Publishes the container's Documents folder in iCloud Drive as "Cue",
-      // i.e. ~/Library/Mobile Documents/iCloud~bio~nodes~cue/Documents on the
-      // Mac — where mp-cli writes cue-tasks.json for the Next Task card.
-      // iOS only re-reads this key when CFBundleVersion increases.
-      NSUbiquitousContainers: {
-        [ICLOUD_CONTAINER]: {
-          NSUbiquitousContainerIsDocumentScopePublic: true,
-          NSUbiquitousContainerName: 'Cue',
-          NSUbiquitousContainerSupportedFolderLevels: 'Any',
-        },
-      },
-    },
-    // iCloud Documents in Cue's own container (read by modules/cue-icloud).
-    // EAS capability sync enables iCloud on the App ID from these at build time.
-    // The App Group the share extension needs is added by expo-share-intent.
-    entitlements: {
-      'com.apple.developer.icloud-container-identifiers': [ICLOUD_CONTAINER],
-      'com.apple.developer.ubiquity-container-identifiers': [ICLOUD_CONTAINER],
-      'com.apple.developer.icloud-services': ['CloudDocuments'],
     },
   },
   android: {

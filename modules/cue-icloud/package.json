@@ -1,9 +1,0 @@
-{
-  "name": "cue-icloud",
-  "version": "0.1.0",
-  "description": "Reads JSON documents from Cue's own iCloud ubiquity container (iCloud.bio.nodes.cue)",
-  "main": "index.ts",
-  "license": "MIT",
-  "author": "nodes-bio",
-  "homepage": "https://github.com/nodes-bio/cue"
-}

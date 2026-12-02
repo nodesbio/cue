@@ -150,29 +150,31 @@ describe('formatTask (browsing)', () => {
 });
 
 describe('cardFromRead', () => {
-  it('formats an ok read', () => {
-    const c = cardFromRead({ status: 'ok', text: JSON.stringify(doc([task()])), current: true }, NOW);
+  const ok = (text: string) => ({ status: 'ok' as const, text, etag: '"e1"', uploadedAt: null });
+
+  it('formats an ok fetch and keeps its ETag for the next poll', () => {
+    const c = cardFromRead(ok(JSON.stringify(doc([task()]))), NOW);
     expect(c.ok).toBe(true);
     expect(c.lines[1]).toBe('Follow up: Ada');
+    expect(c.ok && c.etag).toBe('"e1"');
   });
 
   it('turns a parse failure into a visible problem, not an empty list', () => {
-    const c = cardFromRead({ status: 'ok', text: '[]', current: true }, NOW);
+    const c = cardFromRead(ok('[]'), NOW);
     expect(c.ok).toBe(false);
     expect(c.lines[1]).toBe('Unavailable');
   });
 
   it.each([
-    ['no-account', 'iCloud Drive off for Cue'],
-    ['missing', 'No tasks synced from Mac yet'],
-    ['downloading', 'Downloading from iCloud…'],
-    ['unsupported', 'Needs a newer Cue build'],
+    ['no-token', 'Add feed token on Tasks tab'],
+    ['unauthorized', 'Feed token rejected'],
+    ['missing', 'No tasks uploaded from Mac yet'],
   ] as const)('explains %s', (status, reason) => {
     const c = cardFromRead({ status }, NOW);
     expect(!c.ok && c.reason).toBe(reason);
   });
 
-  it('passes native errors through', () => {
+  it('passes network errors through', () => {
     const c = cardFromRead({ status: 'error', error: 'boom' }, NOW);
     expect(c.lines[2]).toBe('boom');
   });

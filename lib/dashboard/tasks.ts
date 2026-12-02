@@ -2,8 +2,8 @@
  * tasks.ts — the cue-tasks.json v1 contract and the "Next Task" card (SPEC §5.4).
  *
  * Producer: mp-cli on the Mac (`mp hubspot sync` / `mp cue export`) pulls
- * HubSpot-derived tasks out of OmniFocus and writes cue-tasks.json atomically
- * into Cue's iCloud container. Consumer: this module, via modules/cue-icloud.
+ * HubSpot-derived tasks out of OmniFocus and uploads cue-tasks.json to the
+ * cue-task-feed S3 bucket. Consumer: this module, via feed.ts (Function URL).
  *
  * Contract v1 (owned jointly with mp-cli — change both sides together):
  *   { version: 1, generatedAt: ISO8601, tasks: CueTask[] }
@@ -19,9 +19,8 @@
  * Pure: no I/O, no clock reads (callers pass `now`). Tested in tasks.test.ts.
  */
 
-import type { ICloudReadResult } from '@/modules/cue-icloud';
+import type { FeedResult } from './feed';
 
-export const TASKS_FILE = 'cue-tasks.json';
 export const LINE_CHARS = 45;
 
 export type TaskKind = 'call' | 'todo' | 'email' | 'meeting' | 'deal';
@@ -177,20 +176,19 @@ export function formatProblem(reason: string): string[] {
   return ['→ NEXT TASK', 'Unavailable', clip(reason), ''];
 }
 
-/** Why a read produced no doc, in words that fit one lens line. */
-const READ_PROBLEMS: Record<Exclude<ICloudReadResult['status'], 'ok' | 'error'>, string> = {
-  'no-account': 'iCloud Drive off for Cue',
-  missing: 'No tasks synced from Mac yet',
-  downloading: 'Downloading from iCloud…',
-  unsupported: 'Needs a newer Cue build',
+/** Why a fetch produced no doc, in words that fit one lens line. */
+const READ_PROBLEMS: Record<Exclude<FeedResult['status'], 'ok' | 'error' | 'unchanged'>, string> = {
+  'no-token': 'Add feed token on Tasks tab',
+  unauthorized: 'Feed token rejected',
+  missing: 'No tasks uploaded from Mac yet',
 };
 
 export type NextTaskCard =
-  | { ok: true; lines: string[]; doc: TasksDoc; current: boolean; rejected: number; modifiedAt?: number }
+  | { ok: true; lines: string[]; doc: TasksDoc; rejected: number; uploadedAt: string | null; etag: string | null }
   | { ok: false; lines: string[]; reason: string };
 
-/** One iCloud read → the card to show. Pure; the hook does the I/O. */
-export function cardFromRead(read: ICloudReadResult, now: Date): NextTaskCard {
+/** One feed fetch → the card to show. Pure; the hook does the I/O and owns 304s. */
+export function cardFromRead(read: Exclude<FeedResult, { status: 'unchanged' }>, now: Date): NextTaskCard {
   if (read.status === 'ok') {
     const parsed = parseTasksDoc(read.text);
     if (!parsed.ok) return { ok: false, reason: parsed.reason, lines: formatProblem(parsed.reason) };
@@ -198,8 +196,8 @@ export function cardFromRead(read: ICloudReadResult, now: Date): NextTaskCard {
       ok: true,
       doc: parsed.doc,
       rejected: parsed.rejected,
-      current: read.current,
-      modifiedAt: read.modifiedAt,
+      uploadedAt: read.uploadedAt,
+      etag: read.etag,
       lines: formatNextTask(parsed.doc, now, parsed.rejected),
     };
   }

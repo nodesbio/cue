@@ -1,9 +1,10 @@
 /**
  * app/(tabs)/tasks.tsx — Tasks (SPEC §5 Dashboard, Next Task widget).
  *
- * Source: cue-tasks.json written by mp-cli on the Mac (HubSpot → OmniFocus →
- * export) into Cue's iCloud container, read by modules/cue-icloud. The phone
- * shows the same 5-line frame the lens gets, plus the whole queue.
+ * Source: cue-tasks.json uploaded by mp-cli on the Mac (HubSpot → OmniFocus →
+ * export) to the cue-task-feed bucket, polled via feed.ts with a bearer token
+ * kept in SecureStore. The phone shows the same 5-line frame the lens gets,
+ * plus the whole queue.
  *
  * Any task can go to the lens: tap it in the list, or step with Prev/Next.
  * Selection is held by task id, so a resync that reorders the list keeps the
@@ -15,11 +16,13 @@
  */
 
 import { useCallback, useState } from 'react';
-import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
 import { useG1 } from '@/lib/g1/G1Context';
 import { useLensOwner } from '@/lib/g1/useLensOwner';
 import { useNextTask } from '@/lib/dashboard/useNextTask';
+import { saveToken } from '@/lib/dashboard/feed';
 import { composeFrame, dueLabel, formatTask, indexOfTask } from '@/lib/dashboard/tasks';
 
 const OWNER = 'dashboard.tasks';
@@ -43,6 +46,17 @@ export default function TasksScreen() {
   const lines = card?.ok ? formatTask(card.doc, index, checkedAt, card.rejected) : card?.lines;
   const frame = lines ? composeFrame(lines, checkedAt) : '';
   const lens = useLensOwner(core, isConnected, OWNER, frame, { enabled: focused });
+
+  // Token entry: shown automatically when the feed needs it, else behind a link.
+  const needsToken = card !== null && !card.ok && /token/i.test(card.reason);
+  const [editingToken, setEditingToken] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const commitToken = async (value: string) => {
+    await saveToken(value);
+    setTokenDraft('');
+    setEditingToken(false);
+    refresh();
+  };
 
   const n = doc?.tasks.length ?? 0;
   const step = (d: number) => {
@@ -93,8 +107,40 @@ export default function TasksScreen() {
         <Text style={s.meta}>
           Checked {hhmmss(checkedAt)}
           {doc ? ` · Mac synced ${new Date(doc.generatedAt).toLocaleString()}` : ''}
-          {card?.ok && !card.current ? ' · newer version downloading' : ''}
         </Text>
+
+        {needsToken || editingToken ? (
+          <View style={s.tokenBox}>
+            <Text style={s.rowSub}>Feed token (copy on the Mac, then paste here):</Text>
+            <TextInput
+              value={tokenDraft}
+              onChangeText={setTokenDraft}
+              placeholder="token"
+              placeholderTextColor={C.dim}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={s.tokenInput}
+            />
+            <View style={s.tokenRow}>
+              <Pressable onPress={async () => commitToken(await Clipboard.getStringAsync())} style={s.navBtn}>
+                <Text style={s.navText}>Paste & save</Text>
+              </Pressable>
+              <Pressable onPress={() => commitToken(tokenDraft)} disabled={!tokenDraft.trim()} style={[s.navBtn, s.gap]}>
+                <Text style={[s.navText, !tokenDraft.trim() && s.dim]}>Save</Text>
+              </Pressable>
+              {editingToken && (
+                <Pressable onPress={() => setEditingToken(false)} style={[s.navBtn, s.gap]}>
+                  <Text style={s.navText}>Cancel</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        ) : (
+          <Pressable onPress={() => setEditingToken(true)} hitSlop={6}>
+            <Text style={[s.meta, s.link]}>Change feed token</Text>
+          </Pressable>
+        )}
 
         {doc && doc.tasks.length > 0 && <Text style={s.section}>Queue · tap to show</Text>}
         {doc?.tasks.map((t, i) => (
@@ -134,4 +180,8 @@ const s = StyleSheet.create({
   rowSel: { backgroundColor: C.sel },
   rowTitle: { color: C.text, fontSize: 15 },
   rowSub: { color: C.dim, fontSize: 12, marginTop: 2 },
+  tokenBox: { marginTop: 12, borderColor: C.border, borderWidth: 1, borderRadius: 10, padding: 12 },
+  tokenInput: { color: C.text, borderColor: C.border, borderWidth: 1, borderRadius: 8, padding: 10, marginVertical: 8, fontFamily: 'Menlo' },
+  tokenRow: { flexDirection: 'row' },
+  gap: { marginLeft: 8 },
 });
